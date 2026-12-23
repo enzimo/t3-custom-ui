@@ -12,6 +12,7 @@ import type {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
+  ArrowLeftIcon,
   CalendarClockIcon,
   CalendarDaysIcon,
   ChevronDownIcon,
@@ -47,17 +48,21 @@ import {
   type CaptainLook,
   openThreads,
   placeBefore,
+  resolveNextSidebarView,
+  resolveSidebarNavItems,
   type Section,
   sectionKeyOf,
   sectionNameOf,
   type SectionSort,
+  type SidebarNavItem,
+  type SidebarNavView,
   type SidebarPartition,
   threadKeyOf,
   threadPresence,
   urgentPresence,
   WORKING_KEY,
 } from "./captains.logic";
-import { CustomizePanel, ROW_STYLES, SORTS, VIEWS } from "./CustomizePanel";
+import { CustomizePanel, ROW_STYLES, SORTS } from "./CustomizePanel";
 import { PixelAvatar } from "./PixelAvatar";
 import { nextRun, routinesOf, useRoutines } from "./routines";
 import { RoutinesDialog } from "./RoutinesDialog";
@@ -113,9 +118,10 @@ const TARGET_CLASS =
 const OPEN_CLASS =
   "border-[color-mix(in_srgb,var(--captain-hue)_50%,transparent)] bg-[color-mix(in_srgb,var(--captain-hue)_16%,transparent)] hover:bg-[color-mix(in_srgb,var(--captain-hue)_20%,transparent)]";
 
-export type SidebarView = "inbox" | "active" | "calendar" | null;
+export type SidebarView = SidebarNavView;
 
-const VIEW_ICONS: Record<Exclude<SidebarView, null>, LucideIcon> = {
+const VIEW_ICONS: Record<SidebarNavItem["id"], LucideIcon> = {
+  all: MessagesSquareIcon,
   inbox: InboxIcon,
   active: ListTodoIcon,
   calendar: CalendarDaysIcon,
@@ -126,30 +132,55 @@ export function SidebarNav(props: {
   readonly partition: SidebarPartition;
   readonly view: SidebarView;
   readonly onViewChange: (view: SidebarView) => void;
+  readonly environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }>;
+  readonly excludedEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly onChangeEnvironmentFilter: (next: ReadonlySet<EnvironmentId>) => void;
 }) {
   const { inbox, active } = useThreadViews(props.threads, props.partition);
   const { options } = useSidebarOptions();
-  const counts = { inbox: inbox.length, active: active.length, calendar: 0 };
-  // A hidden view that is open stays listed, so there is a way back out of it.
-  const shown = VIEWS.filter(
-    ({ value }) => !options.hiddenViews.includes(value) || props.view === value,
+  const counts: Record<SidebarNavItem["id"], number> = {
+    all: 0,
+    inbox: inbox.length,
+    active: active.length,
+    calendar: 0,
+  };
+  const items = resolveSidebarNavItems(options.hiddenViews, props.view);
+  const showCustomizeHere = options.layout === "classic";
+  if (items.length === 0 && !showCustomizeHere) return null;
+  const customize = (
+    <CustomizePanel
+      triggerClassName={ICON_BUTTON_CLASS}
+      environments={props.environments}
+      excludedEnvironmentIds={props.excludedEnvironmentIds}
+      onChangeEnvironmentFilter={props.onChangeEnvironmentFilter}
+    />
   );
-  if (shown.length === 0) return null;
+  if (items.length === 0) {
+    return (
+      <div className="flex items-center justify-between px-2 pb-1">
+        <span className="font-medium text-sidebar-muted-foreground text-xs">Sidebar</span>
+        {customize}
+      </div>
+    );
+  }
   return (
     <nav aria-label="Views" className="flex flex-col gap-px pb-1">
-      {shown.map(({ value, label }) => {
-        const Icon = VIEW_ICONS[value];
-        const isOpen = props.view === value;
-        return (
+      {items.map((item) => {
+        const Icon = VIEW_ICONS[item.id];
+        const isOpen = props.view === item.view;
+        const button = (
           <button
-            key={value}
             type="button"
-            aria-pressed={isOpen}
-            onClick={() => props.onViewChange(isOpen ? null : value)}
+            aria-current={isOpen ? "page" : undefined}
+            aria-pressed={item.view !== null ? isOpen : undefined}
+            onClick={() => props.onViewChange(resolveNextSidebarView(props.view, item.view))}
             className={cn(
               ROW_CLASS,
               "h-9 gap-3 px-2 text-sm",
-              isOpen && "border-primary/40 bg-primary/12 hover:bg-primary/16",
+              isOpen && "border-primary/40 bg-primary/12 font-medium hover:bg-primary/16",
             )}
           >
             <Icon
@@ -158,10 +189,19 @@ export function SidebarNav(props: {
                 isOpen && "text-sidebar-foreground",
               )}
             />
-            <span className="flex-1">{label}</span>
-            {counts[value] > 0 ? <span className={TIME_CLASS}>{counts[value]}</span> : null}
+            <span className="flex-1 truncate">{item.label}</span>
+            {counts[item.id] > 0 ? <span className={TIME_CLASS}>{counts[item.id]}</span> : null}
           </button>
         );
+        if (item.id === "all" && showCustomizeHere) {
+          return (
+            <div key={item.id} className="flex items-center gap-0.5">
+              <div className="min-w-0 flex-1">{button}</div>
+              {customize}
+            </div>
+          );
+        }
+        return <Fragment key={item.id}>{button}</Fragment>;
       })}
     </nav>
   );
@@ -188,6 +228,7 @@ export interface CaptainSidebarProps {
   readonly arranged: ArrangedSidebar;
   readonly threads: ReadonlyArray<Thread>;
   readonly view: SidebarView;
+  readonly onViewChange: (view: SidebarView) => void;
   /** False while search results take the sidebar. */
   readonly showLists: boolean;
   readonly routeThreadKey: string | null;
@@ -929,10 +970,27 @@ export function CaptainSidebar(props: CaptainSidebarProps) {
     </>
   );
 
+  const viewBackBar = (title: string) => (
+    <div className="flex items-center justify-between gap-2 px-2 pt-1 pb-1">
+      <span className="font-semibold text-sidebar-muted-foreground text-xs uppercase tracking-wider">
+        {title}
+      </span>
+      <button
+        type="button"
+        onClick={() => props.onViewChange(null)}
+        className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-sidebar-muted-foreground text-xs outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        <ArrowLeftIcon className="size-3" />
+        All threads
+      </button>
+    </div>
+  );
+
   if (!props.showLists) return dialogs;
   if (props.view === "calendar")
     return (
       <>
+        {viewBackBar("Calendar")}
         <CalendarView
           routines={routines}
           captains={captains}
@@ -956,7 +1014,8 @@ export function CaptainSidebar(props: CaptainSidebarProps) {
     const shown = props.view === "inbox" ? views.inbox : views.active;
     return (
       <>
-        <ul className="flex flex-col gap-px pt-2">
+        {viewBackBar(props.view === "inbox" ? "Inbox" : "Active work")}
+        <ul className="flex flex-col gap-px pt-1">
           {shown.map((thread) => {
             const captain = captainWith(threadKeyOf(thread));
             return captain ? (
@@ -982,6 +1041,8 @@ export function CaptainSidebar(props: CaptainSidebarProps) {
       </>
     );
   }
+
+  if (options.layout === "classic") return dialogs;
 
   const draggingThreads = dragItem?.kind === "threads" ? dragItem.threads : null;
   const isDraggingCaptain = dragItem?.kind === "captain";

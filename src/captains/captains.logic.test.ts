@@ -1,7 +1,9 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, type ScheduledTask, ThreadGroup, ThreadId } from "@t3tools/contracts";
+import { themeCssLoadsRemoteFiles } from "@t3tools/shared/themeCss";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   arrangeSidebar,
@@ -10,13 +12,18 @@ import {
   orderSections,
   parseCaptainGroupName,
   partitionSidebar,
+  partitionSidebarForLayout,
   placeBefore,
   previewText,
+  resolveNextSidebarView,
+  resolveSidebarNavItems,
   sortThreads,
   threadKeyOf,
   WORKING_KEY,
 } from "./captains.logic";
+import { loadClip, themeClipUrl } from "./backdrop/themeClips";
 import { DEFAULT_ROUTINE, plannedRuns, routineSchedule } from "./routines";
+import { DEFAULT_OPTIONS, Options as SidebarOptionsSchema } from "./sidebarOptions";
 import { SPRITES } from "./sprites";
 
 const NOW = "2026-12-20T12:00:00.000Z";
@@ -281,5 +288,148 @@ describe("routines", () => {
   it("leaves out paused tasks", () => {
     const schedule = routineSchedule(DEFAULT_ROUTINE);
     expect(plannedRuns([routine({ schedule, enabled: false })], week)).toEqual([]);
+  });
+});
+
+describe("navigation and classic layout", () => {
+  it("always includes an All threads item so users can leave Inbox, Active work, or Calendar", () => {
+    const items = resolveSidebarNavItems([], "inbox");
+    expect(items[0]).toEqual({ id: "all", view: null, label: "All threads" });
+    expect(items.map((item) => item.id)).toEqual(["all", "inbox", "active", "calendar"]);
+    expect(resolveNextSidebarView("inbox", null)).toBeNull();
+    expect(resolveNextSidebarView("inbox", "inbox")).toBeNull();
+    expect(resolveNextSidebarView(null, "calendar")).toBe("calendar");
+  });
+
+  it("keeps All threads visible when some views are hidden", () => {
+    const items = resolveSidebarNavItems(["active", "calendar"], "inbox");
+    expect(items.map((item) => item.id)).toEqual(["all", "inbox"]);
+  });
+
+  it("defaults sidebar layout to classic T3 and preserves legacy stored options", () => {
+    expect(DEFAULT_OPTIONS.layout).toBe("classic");
+    const decoded = Schema.decodeUnknownSync(SidebarOptionsSchema)({
+      sort: "recent",
+      crews: false,
+      icons: true,
+    });
+    expect(decoded.layout).toBe("classic");
+  });
+
+  it("holds zero threads out of T3's native list in classic layout mode", () => {
+    const threads = [
+      captain("cap"),
+      thread("crew", crew),
+      thread("busy", working),
+      thread("a", growth),
+      thread("loose"),
+    ];
+    const classic = partitionSidebarForLayout("classic", threads, {
+      now: NOW,
+      showsInWorking: () => true,
+    });
+    expect(classic.held).toEqual([]);
+    expect(classic.heldKeys.size).toBe(0);
+    expect(classic.sections).toEqual([]);
+    expect(classic.working).toEqual([]);
+
+    const captainsMode = partitionSidebarForLayout("captains", threads, {
+      now: NOW,
+      showsInWorking: () => true,
+    });
+    expect(captainsMode.held.length).toBeGreaterThan(0);
+  });
+});
+
+// The themes live in the t3-custom-ui repository, not in the T3 Code checkout these tests run in.
+// rebuild.sh passes the repository's path; without it there are no themes to read.
+const customUiRoot = process.env.T3_CUSTOM_UI_ROOT;
+
+describe.skipIf(!customUiRoot)("Theme files", () => {
+  it("uses responsive planet framing without an opaque center veil and passes T3 CSS safety checks", () => {
+    const moonlightPath = `${customUiRoot}/theme/moonlight.json`;
+    const theme = JSON.parse(readFileSync(moonlightPath, "utf8")) as { css: string };
+    expect(themeCssLoadsRemoteFiles(theme.css)).toBe(false);
+    expect(theme.css).toContain("var(--theme-background-image)");
+    expect(theme.css).toContain('[data-workspace-area="conversation"]');
+    expect(theme.css).toContain('[data-workspace-area="home"]');
+    // Must not cover normal viewports with the 86% opaque center scrim or 2560px/-150px crop.
+    expect(theme.css).not.toContain("rgba(12,13,14,.86)");
+    expect(theme.css).not.toContain("2560px");
+    expect(theme.css).not.toContain("bottom -150px");
+  });
+
+  it("validates Abyssal Ocean theme uses dark ocean panels and centered black hole background", () => {
+    const abyssalPath = `${customUiRoot}/theme/abyssal-ocean.json`;
+    const theme = JSON.parse(readFileSync(abyssalPath, "utf8")) as {
+      name: string;
+      appearance: string;
+      canvas: string;
+      colors: { sidebar: string; surface: string };
+      css: string;
+    };
+    expect(theme.name).toBe("Abyssal Ocean");
+    expect(theme.appearance).toBe("dark");
+    expect(themeCssLoadsRemoteFiles(theme.css)).toBe(false);
+    expect(theme.css).toContain("var(--theme-background-image)");
+    expect(theme.css).toContain('[data-workspace-area="conversation"]');
+    expect(theme.css).toContain('[data-workspace-area="home"]');
+    expect(theme.css).toContain("center center / cover no-repeat");
+    // The clip moves, so the still under it must line up with the clip's first frame.
+    expect(theme.css).not.toContain("abyssal-orbit");
+    expect(theme.css).toContain('[data-message-role="assistant"] .chat-markdown');
+    expect(theme.css).toContain("rgba(5,11,20,.84)");
+    // Blurs over the clip are redone for every video frame.
+    expect(theme.css).not.toMatch(/backdrop-filter\s*:/);
+    expect(theme.css).toContain(".lucide-brain");
+    expect(theme.canvas).toBe("#050a11");
+    expect(theme.colors.sidebar).toBe("#050a12");
+  });
+});
+
+describe("Theme backdrop clips", () => {
+  it("has a clip for Abyssal Ocean and none for other themes", () => {
+    expect(themeClipUrl("abyssal-ocean")).toMatch(/abyssal-ocean.*\.webm/);
+    expect(themeClipUrl("moonlight")).toBeUndefined();
+    expect(themeClipUrl(undefined)).toBeUndefined();
+  });
+
+  it("downloads a clip once, and again after a failure", async () => {
+    const fetchClip = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementationOnce(async () => new Response(null, { status: 404 }))
+      .mockImplementation(async () => new Response("clip"));
+    try {
+      await expect(loadClip("/clip.webm")).rejects.toThrow("404");
+      const url = await loadClip("/clip.webm");
+      expect(url).toMatch(/^blob:/);
+      expect(await loadClip("/clip.webm")).toBe(url);
+      expect(fetchClip).toHaveBeenCalledTimes(2);
+      URL.revokeObjectURL(url);
+    } finally {
+      fetchClip.mockRestore();
+    }
+  });
+
+  it("animates by default, also for options saved before the setting existed", () => {
+    const saved = { sort: "recent", crews: false, icons: true };
+    expect(Schema.decodeUnknownSync(SidebarOptionsSchema)(saved).backdropMotion).toBe(true);
+    expect(DEFAULT_OPTIONS.backdropMotion).toBe(true);
+  });
+
+  it("is mounted in the conversation and home areas", () => {
+    for (const file of ["../ChatView.tsx", "../NoProjectsHero.tsx"]) {
+      expect(readFileSync(new URL(file, import.meta.url), "utf8")).toContain("<ThemeBackdrop />");
+    }
+  });
+});
+
+describe("Sidebar Rules of Hooks safety", () => {
+  it("never calls React hooks conditionally in Sidebar.tsx when toggling layout modes", () => {
+    const sidebarSource = readFileSync(new URL("../Sidebar.tsx", import.meta.url), "utf8");
+    // Reproduces the crash when switching T3 Classic -> Captains:
+    // `!captainsLayout && useClientSettings(...)` short-circuits the hook call on layout toggle.
+    expect(sidebarSource).not.toMatch(/!captainsLayout\s*&&\s*use[A-Z]\w*\s*\(/);
+    expect(sidebarSource).not.toMatch(/isCaptainsLayout\s*&&\s*use[A-Z]\w*\s*\(/);
   });
 });

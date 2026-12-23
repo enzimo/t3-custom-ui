@@ -13,25 +13,32 @@ const RowStyle = Schema.Literals(["full", "compact", "line"]);
 export type RowStyle = typeof RowStyle.Type;
 const CaptainSize = Schema.Literals(["large", "small", "list"]);
 export type CaptainSize = typeof CaptainSize.Type;
+const Layout = Schema.Literals(["classic", "captains"]);
+export type SidebarLayout = typeof Layout.Type;
 
 // The later fields have defaults, so options saved by an earlier version still load.
-const Options = Schema.Struct({
+export const Options = Schema.Struct({
+  layout: Layout.pipe(Schema.withDecodingDefault(Effect.succeed("classic" as const))),
   sort: Sort,
   crews: Schema.Boolean,
   icons: Schema.Boolean,
   rows: RowStyle.pipe(Schema.withDecodingDefault(Effect.succeed("full" as const))),
   captains: CaptainSize.pipe(Schema.withDecodingDefault(Effect.succeed("large" as const))),
   motion: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Plays the theme's looping background, where it has one. Off shows its still. */
+  backdropMotion: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   hiddenViews: Names.pipe(Schema.withDecodingDefault(Effect.succeed(NO_NAMES))),
 });
 export type SidebarOptions = typeof Options.Type;
 export const DEFAULT_OPTIONS: SidebarOptions = {
+  layout: "classic",
   sort: "recent",
   crews: false,
   icons: true,
   rows: "full",
   captains: "large",
   motion: true,
+  backdropMotion: true,
   hiddenViews: NO_NAMES,
 };
 

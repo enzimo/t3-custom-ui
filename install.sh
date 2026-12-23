@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Captains against the T3 Code version you have installed.
+# Builds this frontend against the T3 Code version you have installed.
 #   ./install.sh                 finds your version on macOS
 #   ./install.sh 0.1.18-nightly.20261219.6491
 #   CAPTAINS_DIR=~/somewhere ./install.sh
@@ -19,7 +19,7 @@ Then open a new terminal and run this again."
 
 version="${1:-}"
 if [ -z "$version" ]; then
-  for app in "/Applications/T3 Code (Nightly).app" "/Applications/T3 Code.app" "$HOME/Applications/T3 Code (Nightly).app" "$HOME/Applications/T3 Code.app"; do
+  for app in "/Applications/T3 Code (Nightly).app" "/Applications/T3 Code (Beta).app" "/Applications/T3 Code.app" "$HOME/Applications/T3 Code (Nightly).app" "$HOME/Applications/T3 Code (Beta).app" "$HOME/Applications/T3 Code.app"; do
     [ -d "$app" ] || continue
     version="$(defaults read "$app/Contents/Info" CFBundleShortVersionString)"
     break
@@ -42,6 +42,7 @@ fi
 cd "$dir"
 patch=""
 for candidate in "$here/src/patches/$version.patch" "$here"/src/patches/*.patch; do
+  case "$candidate" in *-dependencies.patch) continue ;; esac
   if [ -f "$candidate" ] && git apply --check "$candidate" 2>/dev/null; then patch="$candidate"; break; fi
 done
 if [ -z "$patch" ]; then
@@ -55,29 +56,41 @@ Paste this into an agent:
   apps/web, then build it with: vp build --outDir $dir/dist"
 fi
 git apply "$patch"
+# Newer releases of web dependencies with known advisories. Made for one T3 Code version each.
+dependencies="$here/src/patches/$version-dependencies.patch"
+if [ -f "$dependencies" ]; then
+  git apply "$dependencies"
+else
+  say "No dependency fixes for T3 Code $version, so this builds with the versions it ships."
+fi
 cp -R "$here/src/captains" apps/web/src/components/
 grep -qx '/dist' .git/info/exclude 2>/dev/null || { mkdir -p .git/info; echo '/dist' >> .git/info/exclude; }
-git add -A apps/web/src
+git add -A
 git -c user.name=captains -c user.email=captains@localhost -c commit.gpgsign=false commit --quiet --no-verify -m "$mark"
 
 say "Installing packages"
-vp i
+# Only the web app is built, and nothing it needs runs an install script.
+vp i --filter "@t3tools/web..." --ignore-scripts
 say "Building"
 (cd apps/web && T3CODE_WEB_SOURCEMAP=0 vp build --outDir "$dir/dist" --emptyOutDir)
 
-# The dithered planet. Never overwrites a Moonlight you already have.
-themes="$HOME/.t3/userdata/themes"
-if [ -e "$themes/moonlight.json" ] || [ -e "$themes/moonlight.png" ]; then
-  say "You already have the Moonlight theme, so I left it alone."
-else
-  mkdir -p "$themes"
-  cp "$here/theme/moonlight.png" "$here/theme/moonlight.json" "$themes/"
-  say "Added the Moonlight theme."
-fi
+# Never overwrites a theme you already have.
+themes="${T3_THEMES_DIR:-$HOME/.t3/userdata/themes}"
+mkdir -p "$themes"
+for theme in "$here"/theme/*.json; do
+  id="$(basename "$theme" .json)"
+  if compgen -G "$themes/$id.*" >/dev/null; then
+    say "You already have the $id theme, so I left it alone."
+  else
+    cp "$here/theme/$id".* "$themes/"
+    say "Added the $id theme."
+  fi
+done
 
 say "Done. In T3 Code, open View → Use Custom Frontend… and paste:
 
   $dir/dist
 
-For the dithered planet, pick Moonlight in Settings → Appearance.
+For the black hole, pick Abyssal Ocean in Settings → Appearance. For the
+dithered planet, pick Moonlight.
 View → Restore Bundled Frontend takes you back."

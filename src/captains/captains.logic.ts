@@ -60,6 +60,44 @@ export interface Section {
 }
 
 export type CaptainPresence = "attention" | "working" | "unread" | "idle";
+export type SidebarLayout = "classic" | "captains";
+export type SidebarNavView = "inbox" | "active" | "calendar" | null;
+
+export interface SidebarNavItem {
+  readonly id: "all" | Exclude<SidebarNavView, null>;
+  readonly view: SidebarNavView;
+  readonly label: string;
+}
+
+export const SIDEBAR_VIEWS: ReadonlyArray<{
+  readonly value: Exclude<SidebarNavView, null>;
+  readonly label: string;
+}> = [
+  { value: "inbox", label: "Inbox" },
+  { value: "active", label: "Active work" },
+  { value: "calendar", label: "Calendar" },
+];
+
+/** Navigation items for the top sidebar rail. Always leads with "All threads" whenever any view is shown. */
+export function resolveSidebarNavItems(
+  hiddenViews: ReadonlyArray<string>,
+  activeView: SidebarNavView,
+): ReadonlyArray<SidebarNavItem> {
+  const views = SIDEBAR_VIEWS.filter(
+    ({ value }) => !hiddenViews.includes(value) || activeView === value,
+  ).map(({ value, label }): SidebarNavItem => ({ id: value, view: value, label }));
+  if (views.length === 0 && activeView === null) return [];
+  return [{ id: "all", view: null, label: "All threads" }, ...views];
+}
+
+/** Clicking "All threads" (null) always returns to all threads; re-clicking an active view also toggles back. */
+export function resolveNextSidebarView(
+  current: SidebarNavView,
+  clicked: SidebarNavView,
+): SidebarNavView {
+  if (clicked === null) return null;
+  return current === clicked ? null : clicked;
+}
 
 export const threadKeyOf = (thread: Pick<Thread, "environmentId" | "id">) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
@@ -219,6 +257,23 @@ export function partitionSidebar(
     ...sections.flatMap((section) => [...section.captains.flatMap(drawn), ...section.threads]),
   ];
   return { captains, sections, working, held, heldKeys: new Set(held.map(threadKeyOf)) };
+}
+
+const EMPTY_PARTITION: SidebarPartition = {
+  captains: [],
+  sections: [],
+  working: [],
+  held: [],
+  heldKeys: new Set(),
+};
+
+/** In Classic T3 layout, leave every thread in T3's native sidebar untouched. */
+export function partitionSidebarForLayout(
+  layout: SidebarLayout,
+  threads: ReadonlyArray<Thread>,
+  options: Parameters<typeof partitionSidebar>[1],
+): SidebarPartition {
+  return layout === "classic" ? EMPTY_PARTITION : partitionSidebar(threads, options);
 }
 
 /** The user's order first, empty sections included, then sections that agents just made. */

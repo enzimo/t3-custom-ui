@@ -7,8 +7,17 @@ import { useClientSettings, useUpdatePrimarySettings } from "../../hooks/useSett
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
-import type { SectionSort } from "./captains.logic";
+import { useThemeClip } from "./backdrop/ThemeBackdrop";
+import { SIDEBAR_VIEWS, type SectionSort, type SidebarLayout } from "./captains.logic";
 import { toggled, useSidebarOptions } from "./sidebarOptions";
+
+export const SIDEBAR_LAYOUTS: ReadonlyArray<{
+  readonly value: SidebarLayout;
+  readonly label: string;
+}> = [
+  { value: "classic", label: "T3 Classic" },
+  { value: "captains", label: "Captains" },
+];
 
 export const ROW_STYLES = [
   { value: "full", label: "Full" },
@@ -28,11 +37,7 @@ const CAPTAIN_SIZES = [
   { value: "list", label: "List" },
 ] as const;
 
-export const VIEWS = [
-  { value: "inbox", label: "Inbox" },
-  { value: "active", label: "Active work" },
-  { value: "calendar", label: "Calendar" },
-] as const;
+export const VIEWS = SIDEBAR_VIEWS;
 
 function Choice<T extends string>(props: {
   label: string;
@@ -82,6 +87,7 @@ export function CustomizePanel(props: {
   readonly onChangeEnvironmentFilter: (next: ReadonlySet<EnvironmentId>) => void;
 }) {
   const { options, changeOptions } = useSidebarOptions();
+  const hasThemeClip = useThemeClip() !== undefined;
   const workingSection = useClientSettings((settings) => settings.sidebarWorkingShelfEnabled);
   const updateSettings = useUpdatePrimarySettings();
   const navigate = useNavigate();
@@ -96,10 +102,10 @@ export function CustomizePanel(props: {
         <div className="grid gap-3.5">
           <div className="grid gap-1.5">
             <Choice
-              label="Threads in sections"
-              value={options.rows}
-              options={ROW_STYLES}
-              onChange={(rows) => changeOptions({ rows })}
+              label="Sidebar layout"
+              value={options.layout}
+              options={SIDEBAR_LAYOUTS}
+              onChange={(layout) => changeOptions({ layout })}
             />
             <button
               type="button"
@@ -113,41 +119,61 @@ export function CustomizePanel(props: {
               <ChevronRightIcon className="size-3" />
             </button>
           </div>
-          <Choice
-            label="Captains"
-            value={options.captains}
-            options={CAPTAIN_SIZES}
-            onChange={(captains) => changeOptions({ captains })}
-          />
-          <Choice
-            label="Sort sections by"
-            value={options.sort}
-            options={SORTS}
-            onChange={(sort) => changeOptions({ sort })}
-          />
-          {divider}
-          <div className="grid gap-2.5">
-            <Toggle
-              label="Move working threads to Working"
-              checked={workingSection}
-              onChange={(checked) => updateSettings({ sidebarWorkingShelfEnabled: checked })}
-            />
-            <Toggle
-              label="Keep captains' threads open"
-              checked={options.crews}
-              onChange={(crews) => changeOptions({ crews })}
-            />
-            <Toggle
-              label="Animate captains"
-              checked={options.motion}
-              onChange={(motion) => changeOptions({ motion })}
-            />
-            <Toggle
-              label="Section icons and colors"
-              checked={options.icons}
-              onChange={(icons) => changeOptions({ icons })}
-            />
-          </div>
+          {options.layout === "captains" ? (
+            <>
+              <Choice
+                label="Threads in sections"
+                value={options.rows}
+                options={ROW_STYLES}
+                onChange={(rows) => changeOptions({ rows })}
+              />
+              <Choice
+                label="Captains"
+                value={options.captains}
+                options={CAPTAIN_SIZES}
+                onChange={(captains) => changeOptions({ captains })}
+              />
+              <Choice
+                label="Sort sections by"
+                value={options.sort}
+                options={SORTS}
+                onChange={(sort) => changeOptions({ sort })}
+              />
+              {divider}
+              <div className="grid gap-2.5">
+                <Toggle
+                  label="Move working threads to Working"
+                  checked={workingSection}
+                  onChange={(checked) => updateSettings({ sidebarWorkingShelfEnabled: checked })}
+                />
+                <Toggle
+                  label="Keep captains' threads open"
+                  checked={options.crews}
+                  onChange={(crews) => changeOptions({ crews })}
+                />
+                <Toggle
+                  label="Animate captains"
+                  checked={options.motion}
+                  onChange={(motion) => changeOptions({ motion })}
+                />
+                <Toggle
+                  label="Section icons and colors"
+                  checked={options.icons}
+                  onChange={(icons) => changeOptions({ icons })}
+                />
+              </div>
+            </>
+          ) : null}
+          {hasThemeClip ? (
+            <>
+              {divider}
+              <Toggle
+                label="Animate background"
+                checked={options.backdropMotion}
+                onChange={(backdropMotion) => changeOptions({ backdropMotion })}
+              />
+            </>
+          ) : null}
           {divider}
           <div className="grid gap-2.5">
             {VIEWS.map(({ value, label }) => (
